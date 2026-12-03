@@ -2,7 +2,7 @@
 module frontend_top #(
     parameter int unsigned NUM_CHECKPOINTS = 4
 ) (
-    input  logic                    clk_i,
+    input  logic                    clk_i
     input  logic                    rst_ni,
     instruction_memory_if.frontend  imem_if,
     frontend_backend_if.frontend    be_if,
