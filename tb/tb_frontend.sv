@@ -137,6 +137,32 @@ module tb_frontend;
     // -------------------------------------------------------------------------
     int errors = 0;
 
+    logic [1:0] prev_alloc;
+    logic       prev_br_val, prev_br_misp, prev_ckpt_match, prev_ret_free;
+    rob_tag_t   prev_br_tag, prev_rob_head, prev_rob_tail;
+    phys_reg_t  prev_ret_old, prev_p0, prev_old0, prev_p1, prev_old1;
+    logic [3:0] prev_ckpt_v;
+    fl_ptr_t    prev_fl_head, prev_fl_tail;
+
+    always_ff @(posedge clk) begin
+        prev_alloc      <= dut.u_rename.alloc_count_o;
+        prev_br_val     <= be_if.branch_resolve_valid;
+        prev_br_misp    <= be_if.branch_mispredict;
+        prev_br_tag     <= be_if.branch_result_tag;
+        prev_ckpt_match <= dut.u_rename.ckpt_match_found;
+        prev_ckpt_v     <= dut.u_rename.ckpt_valid_q;
+        prev_ret_free   <= dut.u_rob.retire_free_valid_o;
+        prev_ret_old    <= dut.u_rob.retire_old_pdst_o;
+        prev_rob_head   <= dut.u_rob.head_q;
+        prev_rob_tail   <= dut.u_rob.tail_q;
+        prev_fl_head    <= dut.u_rename.fl_head_q;
+        prev_fl_tail    <= dut.u_rename.fl_tail_q;
+        prev_p0         <= dut.u_rename.alloc_entry0_o.uop.pdst;
+        prev_old0       <= dut.u_rename.alloc_entry0_o.old_pdst;
+        prev_p1         <= dut.u_rename.alloc_entry1_o.uop.pdst;
+        prev_old1       <= dut.u_rename.alloc_entry1_o.old_pdst;
+    end
+
     always_ff @(posedge clk) if (rst_n) begin
         int seen [PHYS_REG_COUNT];
         int fl_cnt;
@@ -163,6 +189,22 @@ module tb_frontend;
         for (int p = 0; p < PHYS_REG_COUNT; p++) begin
             if (seen[p] != 1) begin
                 $display("FAIL [t=%0t] Phys reg p%0d count=%0d (expected 1)!", $time, p, seen[p]);
+                if (errors == 0) begin
+                    $display("  PREV: alloc=%0d (p0=%0d/old0=%0d, p1=%0d/old1=%0d) ret_free=%0b(old=p%0d) br_val=%0b misp=%0b tag=%0h ckpt_v=%b match=%0b fl=%0d..%0d rob=%0h..%0h",
+                             prev_alloc, prev_p0, prev_old0, prev_p1, prev_old1,
+                             prev_ret_free, prev_ret_old, prev_br_val, prev_br_misp, prev_br_tag,
+                             prev_ckpt_v, prev_ckpt_match, prev_fl_head, prev_fl_tail, prev_rob_head, prev_rob_tail);
+                    $display("  NOW : fl=%0d..%0d (cnt=%0d) rob=%0h..%0h ckpt_v=%b",
+                             dut.u_rename.fl_head_q, dut.u_rename.fl_tail_q, fl_cnt,
+                             dut.u_rob.head_q, dut.u_rob.tail_q, dut.u_rename.ckpt_valid_q);
+                    for (int i = 0; i < ROB_ENTRY_COUNT; i++) begin
+                        if (dut.u_rob.rob_q[i].valid)
+                            $display("    ROB[%02d] tag=%0h pc=%08h dst=%0b pdst=p%0d old=p%0d",
+                                     i, dut.u_rob.rob_q[i].uop.rob_tag, dut.u_rob.rob_q[i].uop.decoded.pc,
+                                     dut.u_rob.rob_q[i].uop.has_destination, dut.u_rob.rob_q[i].uop.pdst,
+                                     dut.u_rob.rob_q[i].old_pdst);
+                    end
+                end
                 errors++;
             end
         end
@@ -302,6 +344,7 @@ module tb_frontend;
             for (int cyc = 0; cyc < 180 && retired_cnt < 40; cyc++) begin
                 @(negedge clk);
                 idle_backend();
+                
 
                 // Random partial/full/stall acceptance (0, 1, or 2)
                 if (be_if.dispatch_count > 0) begin
@@ -871,6 +914,8 @@ module tb_frontend;
 
                 @(negedge clk);
                 idle_backend();
+                unres_idxs.delete();
+                uncomp_idxs.delete();
                 rng = next_rng(rng);
 
                 will_retire        = be_if.retire_valid;
@@ -950,6 +995,7 @@ module tb_frontend;
 
                 begin
                     int eligible[$];
+                    eligible.delete();
                     for (int i = 0; i < uncomp_idxs.size(); i++) begin
                         int idx = uncomp_idxs[i];
                         if (!(do_resolve && res_mispred && idx > res_idx)) begin
