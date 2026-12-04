@@ -6,17 +6,17 @@
 //   supporting out-of-order branch resolution via ROB-tag age comparison
 // - Partial-bundle rename (prevents deadlock when only 1 resource slot is free)
 module frontend_rename #(
-    parameter int unsigned NUM_CHECKPOINTS = 4
+    parameter int unsigned NUM_CHECKPOINTS = 4 // size
 ) (
     input  logic                                    clk_i,
     input  logic                                    rst_ni,
 
-    // From Stage 2->3 Elastic Buffer
+    // From Stage 2->3 Elastic Buffer // decoded instructions
     input  logic                                    in_valid_i,
     output logic                                    in_ready_o,
     input  frontend_internal_pkg::decode_bundle_t   in_bundle_i,
 
-    // To Stage 4 ROB Allocation
+    // To Stage 4 ROB Allocation // how many slots + next tags
     input  logic [rv32_ooo_pkg::ROB_TAG_W-1:0]      rob_free_count_i,
     input  rv32_ooo_pkg::rob_tag_t                  rob_tail_tag_i,
     input  rv32_ooo_pkg::rob_tag_t                  rob_head_tag_i,
@@ -24,11 +24,11 @@ module frontend_rename #(
     output frontend_internal_pkg::rob_alloc_entry_t alloc_entry0_o,
     output frontend_internal_pkg::rob_alloc_entry_t alloc_entry1_o,
 
-    // From Stage 4 Retirement (Free List reclamation)
+    // From Stage 4 Retirement (Free List reclamation) // returns them
     input  logic                                    retire_free_valid_i,
     input  rv32_ooo_pkg::phys_reg_t                 retire_old_pdst_i,
 
-    // Branch Resolution / Misprediction Recovery
+    // Branch Resolution / Misprediction Recovery 
     input  logic                                    branch_resolve_valid_i,
     input  logic                                    branch_mispredict_i,
     input  rv32_ooo_pkg::rob_tag_t                  branch_result_tag_i,
@@ -49,9 +49,9 @@ module frontend_rename #(
     // -------------------------------------------------------------------------
     // Architectural State: RAT, Free List, Branch Checkpoints, Partial Hold
     // -------------------------------------------------------------------------
-    phys_reg_t rat_q [ARCH_REG_COUNT];
+    phys_reg_t rat_q [ARCH_REG_COUNT]; // RAT
 
-    phys_reg_t fl_mem_q [FL_DEPTH];
+    phys_reg_t fl_mem_q [FL_DEPTH]; // Free List FIFO
     fl_ptr_t   fl_head_q; // Pop pointer
     fl_ptr_t   fl_tail_q; // Push pointer
 
@@ -80,14 +80,14 @@ module frontend_rename #(
 
     always_comb begin
         if (in_valid_i) begin
-            if (!lane0_consumed_q) begin
+            if (!lane0_consumed_q) begin // normal case passes both lanes
                 eff_v0    = in_bundle_i.valid0;
                 eff_v1    = in_bundle_i.valid1;
                 eff_uop0  = in_bundle_i.uop0;
                 eff_uop1  = in_bundle_i.uop1;
                 eff_pred0 = in_bundle_i.pred0;
                 eff_pred1 = in_bundle_i.pred1;
-            end else begin
+            end else begin // if lane 0 renamed lane 1 shifts to lane 0
                 eff_v0    = in_bundle_i.valid1;
                 eff_v1    = 1'b0;
                 eff_uop0  = in_bundle_i.uop1;
@@ -95,7 +95,7 @@ module frontend_rename #(
                 eff_pred0 = in_bundle_i.pred1;
                 eff_pred1 = '0;
             end
-        end else begin
+        end else begin // no latches
             eff_v0    = 1'b0;
             eff_v1    = 1'b0;
             eff_uop0  = '0;
@@ -114,7 +114,7 @@ module frontend_rename #(
     always_comb begin
         has_free_ckpt0 = 1'b0;
         has_free_ckpt1 = 1'b0;
-        free_ckpt0_idx = '0;
+        free_ckpt0_idx = '0; // look for empty indexes, 2 for 2 wide
         free_ckpt1_idx = '0;
         for (int i = 0; i < NUM_CHECKPOINTS; i++) begin
             if (!ckpt_valid_q[i]) begin
@@ -132,9 +132,9 @@ module frontend_rename #(
     // -------------------------------------------------------------------------
     // Resource Check & Allocation Decision
     // -------------------------------------------------------------------------
-    logic need_reg0, need_reg1;
-    logic is_br0, is_br1;
-    logic can_alloc0, can_alloc1;
+    logic need_reg0, need_reg1; // T lane valid, writes destintion
+    logic is_br0, is_br1; // T lane valid, branch or jump
+    logic can_alloc0, can_alloc1; // T not in reset, not mispredicting
     logic [1:0] total_regs_needed;
 
     assign need_reg0 = eff_v0 && eff_uop0.writes_rd && (eff_uop0.rd != 5'd0);
@@ -174,6 +174,7 @@ module frontend_rename #(
     // -------------------------------------------------------------------------
     // RAT Reads, Free List Pops, and Intra-Bundle RAW / WAW Bypass Network
     // -------------------------------------------------------------------------
+    // Look ahead at top two Free List entries
     phys_reg_t fl_pop0, fl_pop1;
     phys_reg_t psrc1_0, psrc2_0, pdst_0, old_pdst_0;
     phys_reg_t psrc1_1, psrc2_1, pdst_1, old_pdst_1;
@@ -237,7 +238,7 @@ module frontend_rename #(
         fl_head_after_0 = fl_head_q + (need_reg0 ? FL_PTR_W'(1) : FL_PTR_W'(0));
         fl_head_after_1 = fl_head_after_0 + (need_reg1 ? FL_PTR_W'(1) : FL_PTR_W'(0));
 
-        // Drive Stage 4 ROB allocation payloads
+        // Drive Stage 4 ROB allocation payloads, packs decoded uop
         alloc_entry0_o                             = '0;
         alloc_entry0_o.uop.decoded                 = eff_uop0;
         alloc_entry0_o.uop.rob_tag                 = rob_tag0;
@@ -264,6 +265,7 @@ module frontend_rename #(
     // -------------------------------------------------------------------------
     // Branch Checkpoint Match & Age Comparison for OOO Resolution / Rollback
     // -------------------------------------------------------------------------
+    // Scans for valid slots
     logic                  ckpt_match_found;
     logic [CKPT_IDX_W-1:0] ckpt_match_idx;
     rob_tag_flat_t         resolved_age;
@@ -271,7 +273,7 @@ module frontend_rename #(
     always_comb begin
         ckpt_match_found = 1'b0;
         ckpt_match_idx   = '0;
-        resolved_age     = rob_tag_distance(branch_result_tag_i, rob_head_tag_i);
+        resolved_age     = rob_tag_distance(branch_result_tag_i, rob_head_tag_i); // branch distance from oldest ROB entry
         for (int i = 0; i < NUM_CHECKPOINTS; i++) begin
             if (ckpt_valid_q[i] && (ckpt_rob_tag_q[i] == branch_result_tag_i)) begin
                 ckpt_match_found = 1'b1;
