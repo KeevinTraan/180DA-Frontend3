@@ -1061,4 +1061,11 @@ module tb_frontend;
         $finish;
     end
 
+`ifdef TRACE
+    initial begin
+        $dumpfile("tb_frontend.vcd");
+        $dumpvars(0, tb_frontend);
+    end
+`endif
+    
 endmodule
