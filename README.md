@@ -35,25 +35,47 @@ The frontend is organized into four pipeline stages decoupled by two-entry elast
 
 ## How to Build & Run
 
-Clone the repository and run the full self-checking verification suite:
+Clone the repository and navigate into the project directory:
 
 ```bash
-git clone https://github.com/KeevinTraan/180DA-Frontend3.git
+git clone [https://github.com/KeevinTraan/180DA-Frontend3.git](https://github.com/KeevinTraan/180DA-Frontend3.git)
 cd 180DA-Frontend3
-make clean && make sim
 ```
 
-If running Verilator manually in WSL/Linux, include explicit timescale and parallel build flags:
+Compile and run the full self-checking verification suite in Verilator (WSL/Linux):
 
 ```bash
-verilator --binary --timescale 1ns/1ps -j 0 ...
+verilator --binary --timescale 1ns/1ps -j 0 --top-module tb_frontend \
+  <path-to>/rv32_ooo_pkg.sv \
+  <path-to>/instruction_memory_pkg.sv \
+  <path-to>/frontend_internal_pkg.sv \
+  <path-to>/instruction_memory_if.sv \
+  <path-to>/frontend_backend_if.sv \
+  <path-to>/elastic_buffer.sv \
+  <path-to>/frontend_bpu.sv \
+  <path-to>/frontend_fetch.sv \
+  <path-to>/frontend_decode.sv \
+  <path-to>/frontend_rename.sv \
+  <path-to>/frontend_rob.sv \
+  <path-to>/frontend_top.sv \
+  <path-to>/tb_frontend.sv
+
+./obj_dir/Vtb_frontend
 ```
 
-To inspect simulation waveforms after running the testbench:
+### Generating and Viewing Waveforms (GTKWave)
+To generate `tb_frontend.vcd`, add `--trace -DTRACE` to the build command above, re-run `./obj_dir/Vtb_frontend`, and open the trace in GTKWave:
 
 ```bash
 gtkwave tb_frontend.vcd
 ```
+
+To inspect the `IT-05` misprediction-recovery waveform shown in the report, zoom to **685 ns – 765 ns** and view:
+- `pc_q[31:0]`
+- `ckpt_valid_q[3:0]`
+- `branch_resolve_valid`
+- `branch_mispredict`
+- `retire_valid`
 
 ### Expected Output
 
